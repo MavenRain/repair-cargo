@@ -1,0 +1,83 @@
+-- Observations are a complete check, a named counterexample, or no evidence.
+-- Only agreement between fresh runs of a changed program is usable.
+def Observation : Type 0 := Option Flag
+def acceptedCheck : Observation := some flagYes
+def counterexample : Observation := some flagNo
+def inconclusive : Observation := none
+def Repetition : Type 0 := Prod Observation Observation
+def Trial : Type 0 := Prod Repetition Repetition
+def MutationVerdict : Type 0 := Sum Unit (Sum Unit Unit)
+def killedMutant : MutationVerdict := inl unit
+def survivor : MutationVerdict := inr (inl unit)
+def unresolvedTrial : MutationVerdict := inr (inr unit)
+
+def repeatResult : Repetition -> Observation := fun results =>
+  option inconclusive (fun a =>
+    option inconclusive (fun b =>
+      flagIf a (flagIf b acceptedCheck inconclusive)
+        (flagIf b inconclusive counterexample)) (second results)) (first results)
+
+def mutationVerdict : Trial -> MutationVerdict := fun trial =>
+  option unresolvedTrial (fun control =>
+    flagIf control (option unresolvedTrial (fun result =>
+      flagIf result survivor killedMutant) (repeatResult (second trial)))
+      unresolvedTrial) (repeatResult (first trial))
+
+def passedTwice : Repetition := pair acceptedCheck acceptedCheck
+def failedTwice : Repetition := pair counterexample counterexample
+def missingCheck : Repetition := pair inconclusive inconclusive
+def disagreement : Repetition := pair counterexample acceptedCheck
+
+law def classifyMutations : Path (List MutationVerdict)
+  (map mutationVerdict
+    (cons (pair passedTwice failedTwice)
+    (cons (pair passedTwice passedTwice)
+    (cons (pair passedTwice missingCheck)
+    (cons (pair passedTwice disagreement)
+    (cons (pair disagreement failedTwice)
+    (cons (pair failedTwice failedTwice)
+    (cons (pair missingCheck passedTwice) nil))))))))
+  (cons killedMutant (cons survivor (cons unresolvedTrial (cons unresolvedTrial
+    (cons unresolvedTrial (cons unresolvedTrial (cons unresolvedTrial nil))))))) := refl
+
+-- There are at most 96 trials. Count counterexamples, acceptances and
+-- inconclusive repetitions separately. The control is checked per row.
+def TrialCount : Type 0 := Fin 97
+def TrialTotals : Type 0 := Prod TrialCount (Prod TrialCount TrialCount)
+def emptyTotals : TrialTotals := pair 0 (pair 0 0)
+def rejectedTrial : TrialTotals -> TrialTotals := fun xs =>
+  pair (finAdd 97 (first xs) 1) (second xs)
+def acceptedTrial : TrialTotals -> TrialTotals := fun xs =>
+  pair (first xs) (pair (finAdd 97 (first (second xs)) 1) (second (second xs)))
+def unresolvedCount : TrialTotals -> TrialTotals := fun xs =>
+  pair (first xs) (pair (first (second xs)) (finAdd 97 (second (second xs)) 1))
+def addTrial : Trial -> TrialTotals -> TrialTotals := fun row totals =>
+  option (unresolvedCount totals)
+    (fun accepted => flagIf accepted (acceptedTrial totals) (rejectedTrial totals))
+    (repeatResult (second row))
+def countTrials : List Trial -> TrialTotals := fun trials =>
+  fold addTrial emptyTotals trials
+
+law def repeatedTotals : Path TrialTotals
+  (countTrials (cons (pair passedTwice failedTwice)
+               (cons (pair failedTwice passedTwice)
+               (cons (pair passedTwice missingCheck)
+               (cons (pair passedTwice disagreement) nil)))))
+  (pair 1 (pair 1 2)) := refl
+
+-- Cargo must finish the build and report one matching test.
+def TestReceipt : Type 0 := Prod Flag (Prod Flag Observation)
+def builtPass : TestReceipt := pair flagYes (pair flagYes acceptedCheck)
+def builtFail : TestReceipt := pair flagYes (pair flagYes counterexample)
+def filteredTest : TestReceipt := pair flagYes (pair flagNo acceptedCheck)
+def failedBuild : TestReceipt := pair flagNo (pair flagYes counterexample)
+def unknownRun : TestReceipt := pair flagYes (pair flagYes inconclusive)
+def observedTest : TestReceipt -> Observation := fun receipt =>
+  flagIf (first receipt)
+    (flagIf (first (second receipt)) (second (second receipt)) inconclusive)
+    inconclusive
+law def cargoObservations : Path (List Observation)
+  (map observedTest (cons builtPass (cons builtFail (cons filteredTest
+    (cons failedBuild (cons unknownRun nil))))))
+  (cons acceptedCheck (cons counterexample (cons inconclusive
+    (cons inconclusive (cons inconclusive nil))))) := refl
