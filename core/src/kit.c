@@ -69,6 +69,24 @@ int join_path(char *dst, const char *dir, const char *leaf) {
   return n > 0 && n < PATH_LIMIT;
 }
 
+/* Refuse a relative base, and one too long to leave room for the files
+   inside: macOS allows 1024 bytes for a whole path. Never shorten a base. */
+static int private_in(char *dst, const char *base, const char *name) {
+  size_t n=base && *base=='/' ? strlen(base) : 0;
+  int size;
+  if (!n) return 0;
+  while (n && base[n-1]=='/') --n;
+  if (n>512) return 0;
+  size=snprintf(dst,PATH_LIMIT,"%.*s/%s.XXXXXXXX",(int)n,base,name);
+  if (size>0 && size<PATH_LIMIT && mkdtemp(dst)) return 1;
+  dst[0]=0;
+  return 0;
+}
+/* dst holds PATH_LIMIT bytes and is empty after a failure. */
+int private_folder(char *dst, const char *name) {
+  return private_in(dst,getenv("TMPDIR"),name) || private_in(dst,"/tmp",name);
+}
+
 int safe_path(const char *path) {
   const char *p = path;
   if (!p || !*p || *p == '/' || strlen(p) >= PATH_LIMIT) return 0;

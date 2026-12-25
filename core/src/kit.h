@@ -25,6 +25,7 @@ void drop(Bytes *buf);
 StoreHash digest(Bytes data);
 int matches(const char *file, StoreHash hash, size_t cap);
 int join_path(char *dst, const char *dir, const char *leaf);
+int private_folder(char *dst, const char *name);
 int safe_path(const char *path);
 void quoted(FILE *out, const char *s);
 void diagnostic(const char *s);

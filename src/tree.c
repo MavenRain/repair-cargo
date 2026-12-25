@@ -126,11 +126,46 @@ static int blobs(Session *s) {
   return 1;
 }
 
+/* Is .cargo in dir the CARGO_HOME of the user? Cargo reads a relative one from
+   its own folder. */
+static int users_own(const char *dir) {
+  const char *home=getenv("CARGO_HOME"),*leaf="";
+  char path[PATH_LIMIT];
+  struct stat own,st;
+  if (!home || !*home) { home=getenv("HOME"); leaf=".cargo"; }
+  return home && *home=='/' && join_path(path,home,leaf) && !stat(path,&own) &&
+         join_path(path,dir,".cargo") && !stat(path,&st) &&
+         own.st_dev==st.st_dev && own.st_ino==st.st_ino;
+}
+/* Cargo and rustup read these files in every parent of the folder where Cargo
+   runs, so there they can change a trial. Those of the user apply everywhere.
+   The directory overrides of rustup are not examined. Cargo also refuses a
+   target folder with ':' in its path, and it works below the real path, so the
+   limit of private_folder holds for that too. */
+static int undisturbed(const char *base) {
+  static const char *const names[]={"Cargo.toml","rust-toolchain","rust-toolchain.toml",
+                                    ".cargo/config",".cargo/config.toml"};
+  char dir[PATH_LIMIT],path[PATH_LIMIT];
+  if (!base || !realpath(base,dir) || strlen(dir)>512 || strchr(dir,':')) return 0;
+  for (char *end=dir+strlen(dir);end;end=strrchr(dir,'/')) {
+    *end=0;
+    for (size_t i=0;i<sizeof names/sizeof *names;i++)
+      if (join_path(path,dir,names[i]) && !access(path,F_OK) &&
+          !(*names[i]=='.' && users_own(dir))) return 0;
+  }
+  return 1;
+}
+/* Cargo runs below this folder. */
+static int trial_folder(char *dst) {
+  if (undisturbed(getenv("TMPDIR"))) return private_folder(dst,"repair-cargo");
+  return mkdtemp(strcpy(dst,"/tmp/repair-cargo.XXXXXXXX"))!=NULL;
+}
+
 int capture(Session *s) {
-  char temp[]="/tmp/repair-cargo.XXXXXXXX", ids[PATH_LIMIT];
+  char temp[PATH_LIMIT], ids[PATH_LIMIT];
   const char *args[]={GIT,"cat-file","--batch",NULL};
   Bytes input={0};
-  if (!mkdtemp(temp)) return 0;
+  if (!trial_folder(temp)) return 0;
   if (!realpath(temp,s->scratch)) { rmdir(temp); s->scratch[0]=0; return 0; }
   int ok=snapshot(s,&s->tree) && entries(s,&input) && join_path(ids,s->scratch,"objects") &&
          write_fresh(ids,input) && git_read(args,ids,MAX_TREE,&s->tree.blobs,0) &&

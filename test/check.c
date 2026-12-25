@@ -117,6 +117,101 @@ static void preview(void) {
   CHECK(list_size(field(j,"sites"))==2 && is_number(field(j,"planned"),35));
 }
 
+static int plan_folder(void) {
+  const char *plan[]={tool,STAGED,TARGET,"tests::boundaries","--plan",NULL};
+  return exit_of(plan);
+}
+static void put(const char *name,const char *value) {
+  CHECK(!(value?setenv(name,value,1):unsetenv(name)));
+}
+/* Can the place of this checkout rule out TMPDIR? If not, a job that leaves it
+   alone is at fault. The .cargo of the user is no reason. */
+static int ruled_out(void) {
+  static const char *const names[]={"Cargo.toml","rust-toolchain","rust-toolchain.toml",
+                                    ".cargo/config",".cargo/config.toml"};
+  const char *own=getenv("CARGO_HOME"),*home=getenv("HOME");
+  char dir[PATH_LIMIT],path[PATH_LIMIT],user[PATH_LIMIT]="";
+  if (own && *own) snprintf(user,sizeof user,"%s",own);
+  else if (home) CHECK(join_path(user,home,".cargo"));
+  CHECK(realpath("build",dir));
+  if (strchr(dir,':')) return 1;
+  for (char *end=dir+strlen(dir);end;end=strrchr(dir,'/')) {
+    *end=0;
+    for (size_t i=0;i<sizeof names/sizeof *names;i++)
+      if (join_path(path,dir,names[i]) && !access(path,F_OK) &&
+          (*names[i]!='.' || !join_path(path,dir,".cargo") || strcmp(path,user))) return 1;
+  }
+  return 0;
+}
+/* Cargo reads settings in the parents of its folder. The tree holds one such
+   file at a time, and job uses TMPDIR only if no file there can change a trial.
+   A row without a home keeps HOME and CARGO_HOME of the user. In the others HOME
+   is below the tree, and so is CARGO_HOME if it starts with '/'. Without the '/'
+   it is a relative path, which Cargo reads from its own folder. The first two
+   rows are the control runs of the two kinds: only the place of the checkout can
+   rule out TMPDIR there. The result is that of the first one. */
+static int settings(int (*job)(void),int good,int failed) {
+  static const struct { const char *file,*folder,*home,*cargo_home; int used; } rows[]={
+    {"in/plain","in/tmp",NULL,NULL,1}, {"in/plain","in/tmp",".","",1},
+    {"in/Cargo.toml","in/tmp",NULL,NULL,0}, {"in/tmp/rust-toolchain","in/tmp",NULL,NULL,0},
+    {"rust-toolchain.toml","in/tmp",NULL,NULL,0}, {"in/plain","in/co:lon",NULL,NULL,0},
+    {"in/Cargo.toml","link",NULL,NULL,0}, {"in/plain","long",NULL,NULL,0},
+    {"rust-toolchain.toml","in/tmp",".","",0}, {".cargo/config","in/tmp","in","",0},
+    {".cargo/config.toml","in/tmp","in","",0}, {".cargo/config.toml","in/tmp",".","",1},
+    {".cargo/config.toml","in/tmp","in","/.cargo",1}, {".cargo/config.toml","in/tmp",".","/in",0},
+    {".cargo/config.toml","in/tmp",".",".cargo",0},
+  };
+  static const char *const names[]={"TMPDIR","HOME","CARGO_HOME"};
+  char made[]="build/parents-XXXXXXXX",probe[]="/tmp/repair-probe.XXXXXXXX",half[300],deep[600];
+  char top[PATH_LIMIT],path[PATH_LIMIT],file[PATH_LIMIT],*saved[3];
+  const char *const dirs[]={"in",".cargo","in/tmp","in/co:lon",half,deep};
+  int code,i,clean[2];
+  snprintf(half,sizeof half,"in/%0250d",0);
+  snprintf(deep,sizeof deep,"%s/%0250d",half,0);
+  for (i=0;i<3;i++) { const char *v=getenv(names[i]); saved[i]=v?strdup(v):NULL; }
+  CHECK(mkdtemp(made) && realpath(made,top));
+  for (i=0;i<6;i++) CHECK(join_path(path,top,dirs[i]) && !mkdir(path,0700));
+  CHECK(join_path(path,top,"link") && !symlink("in/tmp",path));
+  CHECK(join_path(path,top,"long") && !symlink(deep,path));
+  int unused=mkdtemp(probe) && !rmdir(probe)?good:failed;
+  for (size_t r=0;r<sizeof rows/sizeof *rows;r++) {
+    const char *own=rows[r].cargo_home;
+    int kept=!rows[r].home;
+    if (kept) { put("HOME",saved[1]); put("CARGO_HOME",saved[2]); }
+    else {
+      CHECK(join_path(path,top,rows[r].home));
+      put("HOME",path);
+      CHECK(join_path(path,*own=='/'?top:made,own));
+      put("CARGO_HOME",*own?path:"");
+    }
+    CHECK(join_path(file,top,rows[r].file) && join_path(path,top,rows[r].folder));
+    save_text(file,"");
+    int used=enters(path,job,&code);
+    if (r<2 && !used) {
+      if (!ruled_out()) { fprintf(stderr,"settings row %u ignored TMPDIR\n",(unsigned)r); exit(1); }
+      fprintf(stderr,"settings: the place of this checkout rules out TMPDIR, %s\n",
+              kept?"so capture is not tested":"so no row with a home shows its use");
+    }
+    if (r<2) clean[kept]=used;
+    if (used!=(rows[r].used && clean[kept]) || code!=(used?good:unused)) {
+      fprintf(stderr,"settings row %u (%s): TMPDIR used %d, exit %d\n",(unsigned)r,rows[r].file,used,code);
+      exit(1);
+    }
+    CHECK(!unlink(file));
+  }
+  CHECK(join_path(path,top,"link") && !unlink(path));
+  CHECK(join_path(path,top,"long") && !unlink(path));
+  while (i--) CHECK(join_path(path,top,dirs[i]) && !rmdir(path));
+  CHECK(!rmdir(top));
+  for (i=0;i<3;i++) { put(names[i],saved[i]); free(saved[i]); }
+  return clean[1];
+}
+/* A plan makes the trial folder but starts no Cargo and no checker. */
+static void folders(void) {
+  uses_tmpdir("checked_laws",proof_folder,1,0);
+  if (settings(plan_folder,0,2)) uses_tmpdir("capture",plan_folder,0,2);
+}
+
 static void control_failure(const char *name,const char *why) {
   const char *args[]={tool,STAGED,TARGET,name,"--trusted",NULL};
   Json *j=result(args,2);
@@ -192,6 +287,7 @@ int main(int argc,char **argv) {
   parsing();
   setup();
   preview();
+  folders();
   trusted();
   finish("repair-cargo");
   return 0;

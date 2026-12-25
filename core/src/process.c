@@ -103,7 +103,7 @@ done:
 }
 
 int checked_laws(Bytes src, unsigned min_laws) {
-  char dir[]="/tmp/repair-proof.XXXXXXXX";
+  char dir[PATH_LIMIT];
   char file[PATH_LIMIT];
   const char *argv[]={REPAIR_LANGC,"check","--json",file,NULL};
   Command cmd={NULL,argv,30,65536,NULL};
@@ -111,7 +111,7 @@ int checked_laws(Bytes src, unsigned min_laws) {
   Child c={0};
   unsigned laws,typed,parsed;
   int ok=0;
-  if (!mkdtemp(dir)) return 0;
+  if (!private_folder(dir,"repair-proof")) return 0;
   if (!join_path(file,dir,"policy.lang") || !write_fresh(file,src)) goto end;
   if (run_process(&cmd,&c) && c.code==0 && (frame=malloc(sizeof *frame))) {
     Json *j=mcp_parse(frame,c.out.data,c.out.len), *counts=field(j,"counts");
